@@ -3282,6 +3282,7 @@ class ToolExecutionMixin:
             return None
         agent_name = getattr(self, "name", None)
         targets = [function_name]
+        scoped_cwd = None
         if arguments:
             try:
                 from ..approval.utils import build_permission_target
@@ -3296,6 +3297,9 @@ class ToolExecutionMixin:
                         (k.strip().rstrip('=').strip() if isinstance(k, str) else k): v
                         for k, v in arguments.items()
                     }
+                    raw_cwd = normalized_args.get("cwd")
+                    if isinstance(raw_cwd, str) and raw_cwd.strip():
+                        scoped_cwd = raw_cwd
                 scoped_target = build_permission_target(function_name, normalized_args)
                 if scoped_target and scoped_target != function_name:
                     targets.append(scoped_target)
@@ -3306,7 +3310,7 @@ class ToolExecutionMixin:
                 )
         for target in targets:
             try:
-                if manager.is_denied(target, agent_name):
+                if manager.is_denied(target, agent_name, cwd=scoped_cwd):
                     return {
                         "error": f"Tool '{function_name}' blocked by permission policy",
                         "permission_denied": True,

@@ -396,13 +396,21 @@ class PermissionManager:
                 return False
         return True
 
-    def check(self, target: str, agent_name: Optional[str] = None) -> PermissionResult:
+    def check(
+        self,
+        target: str,
+        agent_name: Optional[str] = None,
+        cwd: Optional[str] = None,
+    ) -> PermissionResult:
         """
         Check permission for a target.
         
         Args:
             target: The target to check (e.g., "bash:rm -rf /tmp")
             agent_name: Optional agent name
+            cwd: Optional working directory for a shell target. Relative path
+                operands are resolved against it and the directory itself is
+                checked against the workspace boundary.
             
         Returns:
             PermissionResult with the decision
@@ -427,7 +435,7 @@ class PermissionManager:
         )
         if prefix is not None:
             command = target[len(prefix):]
-            structured = self._check_shell_command(prefix, command, agent)
+            structured = self._check_shell_command(prefix, command, agent, cwd=cwd)
             if structured is not None:
                 return structured
             return self._check_flat(target, agent)
@@ -559,7 +567,7 @@ class PermissionManager:
         )
 
     def _check_shell_command(
-        self, prefix: str, command: str, agent: Optional[str]
+        self, prefix: str, command: str, agent: Optional[str], cwd: Optional[str] = None
     ) -> Optional[PermissionResult]:
         """Command-structure-aware check for a shell command target.
 
@@ -643,8 +651,14 @@ class PermissionManager:
                     or "/" in op.executable
                 ):
                     boundary_paths.append(op.executable)
+                # The command runs in ``cwd``: gate the directory itself and
+                # resolve relative operands against it, not the workspace root.
+                if cwd:
+                    boundary_paths.append(cwd)
                 for path in boundary_paths:
-                    ext = self._external_dir_target(path)
+                    ext = self._external_dir_target(
+                        self._resolve_shell_operand(path, cwd)
+                    )
                     if ext is not None:
                         sub_targets.append(ext)
 
@@ -689,6 +703,23 @@ class PermissionManager:
             reason="All shell sub-operations allowed",
         )
 
+    @staticmethod
+    def _resolve_shell_operand(path: str, cwd: Optional[str]) -> str:
+        """Resolve a shell path operand against the command's working directory.
+
+        ``subprocess`` resolves relative operands against ``cwd``. Without
+        this, the boundary check resolves them against ``workspace_root``,
+        which lets a relative operand reach outside the root when ``cwd`` is
+        outside it (and wrongly flags an operand when ``cwd`` is deeper
+        inside). Absolute, home-relative and variable-prefixed operands are
+        left for :meth:`_external_dir_target` to resolve as before.
+        """
+        if not cwd or not path:
+            return path
+        if os.path.isabs(path) or path.startswith(("~", "$")):
+            return path
+        return os.path.join(cwd, path)
+
     def _external_dir_target(self, path: str) -> Optional[str]:
         """Return an ``external_dir:<parent>/*`` target if *path* escapes root.
 
@@ -725,7 +756,12 @@ class PermissionManager:
             )
             return fail_closed
 
-    def is_denied(self, tool_name: str, agent_name: Optional[str] = None) -> bool:
+    def is_denied(
+        self,
+        tool_name: str,
+        agent_name: Optional[str] = None,
+        cwd: Optional[str] = None,
+    ) -> bool:
         """Return ``True`` if *tool_name* resolves to a hard ``deny``.
 
         Cheap exposure-time helper used to shape the advertised tool surface:
@@ -743,6 +779,9 @@ class PermissionManager:
         Args:
             tool_name: The tool name to evaluate (native or MCP-namespaced).
             agent_name: Optional agent name for per-agent rule filtering.
+            cwd: Optional working directory for a shell tool call, forwarded
+                to :meth:`check` so the boundary sees what the command can
+                reach.
 
         Returns:
             ``True`` only when a matching rule/approval yields ``DENY``.
@@ -751,7 +790,7 @@ class PermissionManager:
             return False
         for target in (tool_name, f"tool:{tool_name}"):
             try:
-                result = self.check(target, agent_name)
+                result = self.check(target, agent_name, cwd=cwd)
             except Exception as e:  # noqa: BLE001
                 logger.warning(
                     "Permission check failed for tool '%s' (target '%s'): %s. "
