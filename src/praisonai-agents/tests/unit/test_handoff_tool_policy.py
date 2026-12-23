@@ -381,5 +381,49 @@ class TestHandoffConfigSerialization:
         assert config.tool_policy.blocked_tools == []
 
 
+class TestHandoffSourcePermissionIntersection:
+    """Intersect mode must respect the source agent's own permission policy.
+
+    Comparing tool names alone let the target run a tool the source lists but
+    may not use: one denied by its deny set or permission mode still crossed
+    the handoff boundary.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _isolated_home(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("PRAISONAI_HOME", str(tmp_path))
+        monkeypatch.chdir(tmp_path)
+
+    @staticmethod
+    def _effective_names(approval):
+        def read_file(path: str) -> str:
+            """Read a file."""
+            return path
+
+        def write_file(path: str, content: str) -> str:
+            """Write a file."""
+            return content
+
+        source = Agent(name="source", instructions="x",
+                       tools=[read_file, write_file], approval=approval)
+        target = Agent(name="target", instructions="x",
+                       tools=[read_file, write_file])
+        handoff_obj = Handoff(agent=target)
+        tools = handoff_obj._compute_effective_tools(source)
+        return [getattr(tool, "__name__", None) for tool in tools]
+
+    def test_intersect_respects_source_deny_set(self):
+        """A tool in the source's deny set must not reach the target."""
+        assert self._effective_names("read_only") == ["read_file"]
+
+    def test_intersect_respects_source_permission_mode(self):
+        """Plan mode is read-only, so the target must not get write tools."""
+        assert self._effective_names("plan") == ["read_file"]
+
+    def test_intersect_keeps_tools_without_permission_shaping(self):
+        """With no deny set and no mode, the plain intersection is unchanged."""
+        assert self._effective_names("full") == ["read_file", "write_file"]
+
+
 if __name__ == "__main__":
     pytest.main([__file__])

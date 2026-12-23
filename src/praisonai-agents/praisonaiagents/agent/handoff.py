@@ -45,6 +45,29 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
+
+def _source_can_use_tool(source_agent: 'Agent', tool_name: str) -> bool:
+    """Whether the source agent's own permission policy lets it use ``tool_name``.
+
+    ``intersect`` hands the target only tools both agents may use, but it used
+    to compare tool names alone. A tool listed on the source agent yet denied
+    by its deny set, allow list or ``PermissionManager`` still crossed the
+    boundary, and so did a tool the source's permission mode blocks (for
+    example ``approval="plan"``). Reuse the checks that already gate the
+    source's own tool calls instead of duplicating them here.
+    """
+    name_check = getattr(source_agent, '_tool_name_allowed', None)
+    if callable(name_check) and not name_check(tool_name):
+        return False
+
+    mode_check = getattr(source_agent, '_resolve_permission_mode_decision', None)
+    if callable(mode_check):
+        decision = mode_check(tool_name)
+        if decision is not None and getattr(decision, 'approved', True) is False:
+            return False
+    return True
+
+
 class ContextPolicy(Enum):
     """Policy for context sharing during handoff."""
     FULL = "full"       # Share full conversation history
@@ -582,7 +605,8 @@ class Handoff:
             for tool in target_tools:
                 tool_name = getattr(tool, 'name', getattr(tool, '__name__', str(tool)))
                 if (tool_name in source_tool_names and 
-                    tool_name not in policy.blocked_tools):
+                    tool_name not in policy.blocked_tools and
+                    _source_can_use_tool(source_agent, tool_name)):
                     effective_tools.append(tool)
             
             # In intersect mode, empty list means no tools allowed - this is the security boundary
