@@ -6762,6 +6762,7 @@ class WebSocketGateway:
                     "content": response,
                     "outcome": outcome,
                     "session_id": session.session_id,
+                    "message_id": response_message.message_id,
                 }
                 if turn_request_id is not None:
                     final_frame["request_id"] = turn_request_id

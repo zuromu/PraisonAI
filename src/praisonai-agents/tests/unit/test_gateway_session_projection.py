@@ -241,3 +241,23 @@ def test_snapshot_prefers_the_native_cursor_when_both_are_present():
 
     live = GatewayEvent(type=EventType.MESSAGE, data={"seq": 7, "cursor": 7})
     assert projection.apply(live).has_transport_gap
+
+
+def test_native_final_response_reaches_projected_entries():
+    projection = SessionProjection()
+    frame = {
+        "type": "response",
+        "status": "final",
+        "content": "answer",
+        "session_id": "s",
+        "request_id": "q",
+        "cursor": 1,
+        "seq": 1,
+        "outcome": {"status": "ok"},
+    }
+
+    state = projection.apply(GatewayEvent(type="response", data=frame))
+
+    assert state.has_transport_gap is False
+    assert [m.content for m in state.entries] == ["answer"]
+    assert state.entries[0].message_id == "response:q"

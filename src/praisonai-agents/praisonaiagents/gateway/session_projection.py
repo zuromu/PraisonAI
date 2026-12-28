@@ -179,6 +179,8 @@ class SessionProjection:
             self._apply_stream_end(event)
         elif etype in _MESSAGE_TYPES:
             self._apply_message(event)
+        elif etype in _RESPONSE_TYPES:
+            self._apply_response(event)
         # Other event types (health, presence, typing, ...) carry no transcript
         # state; they are intentionally ignored by the projection.
         return self.state
@@ -225,6 +227,39 @@ class SessionProjection:
             return
         request_id = _request_id_of(event, message)
         self._upsert_message(message, request_id=request_id)
+
+    def _apply_response(self, event: GatewayEvent) -> None:
+        data = event.data or {}
+        if data.get("status") != "final":
+            return
+        content = data.get("content")
+        if not isinstance(content, str):
+            return
+        message_id = data.get("message_id")
+        request_id = data.get("request_id")
+        if message_id is not None:
+            message_id = str(message_id)
+        elif request_id is not None:
+            message_id = f"response:{request_id}"
+        else:
+            cursor = data.get("cursor")
+            if type(cursor) is int:
+                message_id = f"response:cursor:{cursor}"
+            else:
+                return
+        metadata = dict(data.get("metadata") or {})
+        if request_id is not None and "request_id" not in metadata:
+            metadata["request_id"] = request_id
+        message = GatewayMessage(
+            content=content,
+            sender_id=str(data.get("sender_id") or data.get("agent_id") or "agent"),
+            session_id=str(data.get("session_id") or ""),
+            message_id=message_id,
+            metadata=metadata,
+        )
+        self._upsert_message(
+            message, request_id=str(request_id) if request_id is not None else None
+        )
 
     def _upsert_message(
         self, message: GatewayMessage, *, request_id: Optional[str] = None
@@ -324,6 +359,9 @@ _MESSAGE_TYPES = frozenset(
         "message_persisted",
     }
 )
+
+# Event types carrying a final agent response frame.
+_RESPONSE_TYPES = frozenset({"response"})
 
 
 def _delta_text_of(event: GatewayEvent) -> str:
