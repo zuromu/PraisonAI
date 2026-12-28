@@ -241,3 +241,59 @@ def test_snapshot_prefers_the_native_cursor_when_both_are_present():
 
     live = GatewayEvent(type=EventType.MESSAGE, data={"seq": 7, "cursor": 7})
     assert projection.apply(live).has_transport_gap
+
+
+def test_final_response_frame_reaches_projected_entries():
+    projection = SessionProjection()
+    frame = {
+        "type": "response",
+        "status": "final",
+        "content": "answer",
+        "session_id": "s1",
+        "request_id": "req-1",
+        "message_id": "msg-final-1",
+        "cursor": 1,
+        "seq": 1,
+        "outcome": {"status": "ok"},
+    }
+    state = projection.apply(GatewayEvent(type="response", data=frame))
+
+    assert state.has_transport_gap is False
+    assert [m.content for m in state.entries] == ["answer"]
+    assert [m.message_id for m in state.entries] == ["msg-final-1"]
+
+
+def test_final_response_frame_dedupes_with_persisted_message():
+    projection = SessionProjection()
+    frame = {
+        "type": "response",
+        "status": "final",
+        "content": "answer",
+        "session_id": "s1",
+        "request_id": "req-1",
+        "message_id": "msg-final-1",
+        "cursor": 1,
+        "seq": 1,
+        "outcome": {"status": "ok"},
+    }
+    projection.apply(GatewayEvent(type="response", data=frame))
+    state = projection.apply(
+        _message_event(_msg("msg-final-1", content="answer", request_id="req-1"))
+    )
+
+    assert [m.message_id for m in state.entries] == ["msg-final-1"]
+    assert len(state.entries) == 1
+
+
+def test_accepted_response_frame_not_projected_as_message():
+    projection = SessionProjection()
+    frame = {
+        "type": "response",
+        "status": "accepted",
+        "session_id": "s1",
+        "request_id": "req-1",
+        "message_id": "msg-ack",
+    }
+    state = projection.apply(GatewayEvent(type="response", data=frame))
+
+    assert state.entries == ()

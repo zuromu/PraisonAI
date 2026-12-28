@@ -179,6 +179,8 @@ class SessionProjection:
             self._apply_stream_end(event)
         elif etype in _MESSAGE_TYPES:
             self._apply_message(event)
+        elif etype == "response":
+            self._apply_response(event)
         # Other event types (health, presence, typing, ...) carry no transcript
         # state; they are intentionally ignored by the projection.
         return self.state
@@ -221,6 +223,27 @@ class SessionProjection:
 
     def _apply_message(self, event: GatewayEvent) -> None:
         message = _coerce_message(event.data)
+        if message is None:
+            return
+        request_id = _request_id_of(event, message)
+        self._upsert_message(message, request_id=request_id)
+
+    def _apply_response(self, event: GatewayEvent) -> None:
+        """Project a final response frame into the transcript.
+
+        The gateway delivers the completed answer as a ``response`` frame
+        (status ``final``) and stores the same content as a session message.
+        Without this mapping the projected view drops the answer even though
+        no cursor gap occurred (mirrored by the live client). Accepted/other
+        non-final response statuses are control frames, not transcript rows.
+        """
+        data = event.data or {}
+        if data.get("status") != "final":
+            return
+        content = data.get("content")
+        if not isinstance(content, (str, dict)) or content == "":
+            return
+        message = _coerce_message(data)
         if message is None:
             return
         request_id = _request_id_of(event, message)
