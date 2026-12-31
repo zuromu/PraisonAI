@@ -273,6 +273,70 @@ def test_include_exclude_filters_applied(monkeypatch):
     assert names == {"read_file", "write_file"}
 
 
+def test_empty_names_list_selects_no_configs(monkeypatch):
+    """names=[] is an explicit empty selection, not "all enabled" (issue #8928)."""
+    from praisonaiagents.mcp.loader import load_mcp_tools
+    from praisonaiagents.memory.mcp_config import MCPConfig
+
+    server = _FakeMCP(["read_file"])
+    to_instance = Mock(return_value=server)
+    monkeypatch.setattr(MCPConfig, "to_mcp_instance", to_instance)
+    config = MCPConfig(name="server_a", command="echo", args=["ok"], enabled=True)
+
+    result = load_mcp_tools(names=[], configs=[config])
+
+    assert result == []
+    to_instance.assert_not_called()
+
+
+def test_empty_names_list_skips_config_manager(monkeypatch):
+    """The config-manager branch honours names=[] the same way (issue #8928)."""
+    from praisonaiagents.mcp import loader
+    from praisonaiagents.mcp.loader import load_mcp_tools
+    from praisonaiagents.memory.mcp_config import MCPConfig
+
+    config = MCPConfig(name="server_a", command="echo", enabled=True)
+    manager = Mock()
+    manager.get_enabled_configs.return_value = [config]
+    manager.get_config.side_effect = AssertionError("empty names must not look up a server")
+    monkeypatch.setattr(loader, "MCPConfigManager", lambda: manager)
+    to_instance = Mock(return_value=_FakeMCP(["read_file"]))
+    monkeypatch.setattr(MCPConfig, "to_mcp_instance", to_instance)
+
+    result = load_mcp_tools(names=[])
+
+    assert result == []
+    manager.get_enabled_configs.assert_not_called()
+    to_instance.assert_not_called()
+
+
+def test_empty_allowed_tools_list_is_applied():
+    """allowed_tools=[] must still reach apply_tool_filters (issue #8928)."""
+    from types import SimpleNamespace
+
+    from praisonaiagents.mcp.loader import load_mcp_tools
+
+    calls = []
+
+    class RecordingMCP(_FakeMCP):
+        def apply_tool_filters(self, allowed_tools=None, disabled_tools=None):
+            calls.append((allowed_tools, disabled_tools))
+            return self
+
+    server = RecordingMCP(["read_file"])
+    config = SimpleNamespace(
+        name="server_b",
+        enabled=True,
+        allowed_tools=[],
+        to_mcp_instance=lambda: server,
+    )
+
+    result = load_mcp_tools(names=["server_b"], configs=[config])
+
+    assert result == [server]
+    assert calls == [([], None)]
+
+
 def test_safe_env_build(tmp_path, monkeypatch):
     """Test safe environment building (B5)."""
     try:
