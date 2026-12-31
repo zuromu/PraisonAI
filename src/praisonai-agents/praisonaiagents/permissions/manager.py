@@ -681,6 +681,7 @@ class PermissionManager:
             self._validate_rule_payload(data)
             self._rules = [PermissionRule.from_dict(r) for r in data]
             self._loaded_order = {r.id: i for i, r in enumerate(self._rules)}
+            self._rules.sort(key=lambda r: r.priority, reverse=True)
             self._rules_unavailable = False
         except FileNotFoundError:
             if os.path.islink(path) and not os.path.exists(path):
@@ -2577,6 +2578,7 @@ class PermissionManager:
                 logger.error("Refusing to import invalid permission rules: %s", e)
                 return
             self._rules = imported
+            self._rules.sort(key=lambda r: r.priority, reverse=True)
             self._replaced_rules.clear()
             self._approvals = [PersistentApproval.from_dict(a) for a in data.get("approvals", [])]
             self._rules_unavailable = unavailable

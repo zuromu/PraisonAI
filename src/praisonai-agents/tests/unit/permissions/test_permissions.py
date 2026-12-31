@@ -1370,3 +1370,35 @@ def test_a_rule_of_one_manager_can_be_saved_later(tmp_path):
     manager.add_rule(rule)
     assert len(manager.get_rules()) == 1
     assert [r.id for r in PermissionManager(storage_dir=str(tmp_path)).get_rules()] == [rule.id]
+
+
+def test_rules_loaded_from_disk_respect_priority(tmp_path):
+    low_allow = PermissionRule(
+        pattern="bash:*", action=PermissionAction.ALLOW, priority=1
+    )
+    high_deny = PermissionRule(
+        pattern="bash:*", action=PermissionAction.DENY, priority=10
+    )
+    (tmp_path / "rules.json").write_text(
+        json.dumps([low_allow.to_dict(), high_deny.to_dict()])
+    )
+
+    manager = PermissionManager(storage_dir=str(tmp_path))
+
+    assert [r.priority for r in manager.get_rules()] == [10, 1]
+    assert manager.check("bash:rm").action == PermissionAction.DENY
+
+
+def test_rules_imported_from_dict_respect_priority(tmp_path):
+    low_allow = PermissionRule(
+        pattern="bash:*", action=PermissionAction.ALLOW, priority=1
+    )
+    high_deny = PermissionRule(
+        pattern="bash:*", action=PermissionAction.DENY, priority=10
+    )
+    manager = PermissionManager(storage_dir=str(tmp_path))
+
+    manager.from_dict({"rules": [low_allow.to_dict(), high_deny.to_dict()]})
+
+    assert [r.priority for r in manager.get_rules()] == [10, 1]
+    assert manager.check("bash:rm").action == PermissionAction.DENY
