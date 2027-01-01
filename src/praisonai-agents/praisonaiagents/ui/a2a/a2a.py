@@ -348,6 +348,9 @@ class A2A:
         # Check for return_immediately configuration
         config = params.get("configuration") or {}
         return_immediately = config.get("return_immediately", config.get("returnImmediately", False))
+        # A2A 1.0: configuration.blocking is false means do not wait for the task
+        if v1 and config.get("blocking") is False:
+            return_immediately = True
         
         if return_immediately:
             # Return task immediately in SUBMITTED state and process in background

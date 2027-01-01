@@ -1340,6 +1340,35 @@ class TestA2AReturnImmediately:
         assert response.status_code == 200
         data = response.json()
         assert data["result"]["status"]["state"] == "completed"
+    
+    def test_blocking_false_returns_submitted(self):
+        """A2A 1.0 SendMessage with configuration.blocking=false returns the task in submitted state."""
+        from fastapi.testclient import TestClient
+        
+        app, a2a = _make_app()
+        a2a.agent.chat = MagicMock(return_value="Done")
+        client = TestClient(app)
+        
+        response = client.post("/a2a", json={
+            "jsonrpc": "2.0",
+            "method": "SendMessage",
+            "id": "blk-1",
+            "params": {
+                "message": {
+                    "messageId": "m1",
+                    "role": "user",
+                    "parts": [{"text": "Hello"}]
+                },
+                "configuration": {
+                    "blocking": False
+                }
+            }
+        }, headers={"A2A-Version": "1.0"})
+        
+        assert response.status_code == 200
+        data = response.json()
+        task = data["result"]["task"]
+        assert task["status"]["state"] == "TASK_STATE_SUBMITTED"
 
 
 # ============================================================================
